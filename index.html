@@ -71,14 +71,19 @@ let tm;function say(t){const m=$('#msg');($('#dlg').open?$('#dlg'):document.body
 const item=(c,n)=>S.items.find(i=>i.co===c&&i.name===n);
 const log=(c,n,q,why)=>S.log.unshift({d:new Date().toLocaleString('es-PE'),c,n,q,why});
 const opts=(sel)=>Object.keys(C).map(c=>`<option ${c===sel?'selected':''}>${c}</option>`).join('');
-const body=r=>`Solicitud de merch #${r.id}\nEmpresa: ${r.co}\nSolicitante: ${r.name} (${r.mail})\nMotivo / cliente: ${r.why}\nFecha requerida: ${r.date}\n\n`+r.lines.map(l=>`- ${l.n}: ${l.q}`).join('\n');
+const body=r=>`Solicitud de merch ${r.code||'#'+r.id}\nEmpresa: ${r.co}\nSolicitante: ${r.name} (${r.mail})\nMotivo / cliente: ${r.why}\nFecha requerida: ${r.date}\n\n`+r.lines.map(l=>`- ${l.n}: ${l.q}`).join('\n');
 const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('merchgt|'+s))),x=>x.toString(16).padStart(2,'0')).join('');
 const reserved=i=>S.req.filter(r=>r.from===i.co&&(r.status==='Pendiente'||r.status==='Aprobado')).reduce((t,r)=>t+r.lines.filter(l=>l.n===i.name).reduce((u,l)=>u+l.s,0),0);
 const free=i=>Math.max(0,i.stock-reserved(i));
+const sendReceipt=async r=>{r.mailed='sending';render();
+try{const res=await fetch('https://formsubmit.co/ajax/'+ADMIN,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},signal:AbortSignal.timeout(20000),body:JSON.stringify({_subject:`Comprobante de pedido de merch ${r.code} - ${r.co}`,_template:'table',Comprobante:r.code,Empresa:r.co,Solicitante:r.name,email:r.mail,'Motivo o cliente':r.why,'Fecha requerida':r.date,Productos:r.lines.map(l=>`${l.n} x ${l.q}`).join(', '),'Total de unidades':r.lines.reduce((t,l)=>t+l.q,0),'Registrado el':new Date().toLocaleString('es-PE')})});
+const j=await res.json();r.mailed=res.ok&&String(j.success)==='true'?'ok':'fail'}catch(e){r.mailed='fail'}
+save();render()};
 function homeView(){return `<div class="hero"><h1>Tu merch,<br>bajo control</h1><p>Elige tu empresa, ingresa su clave y mira cuánto te queda antes de pedir.</p></div><div class="grid">${Object.keys(C).map((c,k)=>{const l=S.items.filter(i=>i.co===c&&i.active);return `<button class="card co" data-a="enter" data-v="${c}" style="--c:${M[c][1]};animation-delay:${k*50}ms"><div class="shot"><img alt="" src="${M[c][0]}"></div><h3 style="color:${M[c][2]}">${c}</h3><small>${l.length} productos · ${isAdmin||open_[c]?'🔓 abierto':'🔒 con clave'}</small></button>`}).join('')}</div>`}
 const banner=(t,s)=>`<div class="banner"><img alt="${co}" src="${M[co][0]}"><div style="flex:1 1 220px"><h2 style="margin:0">${t}</h2><span>${s}</span></div><button data-a="home">← Empresas</button></div>`;
 function coView(){
-if(sent){const r=sent;return banner(`Solicitud #${r.id} registrada`,'Queda pendiente de aprobación.')+`<div class="card"><p>En este prototipo el aviso no sale solo: envíalo a ${ADMIN}.</p><div class="row"><a class="btn p" target="_blank" href="mailto:${ADMIN}?subject=${encodeURIComponent('Solicitud de merch #'+r.id+' - '+r.co)}&body=${encodeURIComponent(body(r))}">Abrir correo</a><button data-a="copy">Copiar texto</button><button data-a="new">Nueva solicitud</button></div><pre style="white-space:pre-wrap">${h(body(r))}</pre></div>`}
+if(sent){const r=sent,link=`mailto:${ADMIN}?subject=${encodeURIComponent('Pedido de merch '+r.code+' - '+r.co)}&body=${encodeURIComponent(body(r))}`;
+return banner(`Solicitud ${r.code} registrada`,'Queda pendiente de aprobación.')+`<div class="card">${r.mailed==='ok'?'<p><span class="tag ok">Comprobante enviado al administrador</span></p><p>No tienes que hacer nada más.</p>':r.mailed==='sending'?'<p><span class="tag w">Enviando comprobante…</span></p>':`<p><span class="tag bad">El comprobante no se pudo enviar</span></p><p>Avisa al administrador.</p><div class="row"><button data-a="resend">Reintentar</button><a class="btn" href="${link}">Enviar por correo</a></div>`}<pre style="white-space:pre-wrap">${h(body(r))}</pre><button data-a="new">Nueva solicitud</button></div>`}
 const list=S.items.filter(i=>i.co===co&&i.active),mine=S.req.filter(r=>r.co===co).slice().reverse(),debt=S.loans.filter(l=>!l.done&&l.debtor===co);
 return banner(co,`Te quedan <b>${list.reduce((t,i)=>t+free(i),0)}</b> unidades disponibles`)
 +`<div class="grid">${list.map((i,k)=>{const f=free(i),r=reserved(i);return `<div class="card" style="--c:${M[co][1]};animation-delay:${k*40}ms"><div class="shot em">${E[i.name]||'🎁'}</div><h3>${h(i.name)}</h3><span class="big">${f}</span><small>${i.stock<0?'en revisión de conteo':r?`disponibles · ${r} reservados`:'disponibles'}</small><div class="bar"><i style="width:${Math.min(100,f)}%"></i></div>${f<i.min?`<p><span class="tag ${f?'w':'bad'}">${f?'Quedan pocos':'Agotado'}</span></p>`:''}<label>Pedir<input class="qty" type="number" min="0" max="${f}" step="1" data-cart="${i.id}" value="${cart[i.id]||''}" placeholder="0" ${f?'':'disabled'}></label></div>`}).join('')}</div>
@@ -120,6 +125,7 @@ else if(a==='out'){isAdmin=false;shown=null;for(const k in open_)delete open_[k]
 else if(a==='enter'){if(isAdmin||open_[v]){co=v;view='co';cart={};sent=null;scrollTo(0,0)}else if(!S.keys[v]){say('Esta empresa aún no tiene clave. El administrador la crea en Acceso, pestaña Claves.');return}else{pending=v;ask(v,'Ingresa la clave de tu empresa.');return}}
 else if(a==='gen'){const abc='abcdefghjkmnpqrstuvwxyz23456789';shown=Object.keys(C).map(c=>[c,Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>abc[n%abc.length]).join('')]);Promise.all(shown.map(async([c,k])=>S.keys[c]=await hash(k))).then(()=>{save();render()});return}
 else if(a==='copyr'){navigator.clipboard?.writeText(report()).then(()=>say('Informe copiado'),()=>say('Abre «Ver informe» y cópialo'));return}
+else if(a==='resend'){sendReceipt(sent);return}
 else if(a==='copyk'){navigator.clipboard?.writeText(shown.map(x=>x.join(': ')).join('\n')).then(()=>say('Claves copiadas'),()=>say('Selecciónalas y cópialas'));return}
 else if(a==='tab'){tab=v;shown=null}else if(a==='new'){sent=null}
 else if(a==='copy'){navigator.clipboard?.writeText(body(sent)).then(()=>say('Texto copiado'),()=>say('Selecciona el texto y cópialo'));return}
@@ -149,7 +155,7 @@ else if(form.id==='add'){const n=g('n'),q=Number(g('q'));if(!n||item(co,n))retur
 else{const lines=Object.entries(cart).filter(([,q])=>q>0).map(([id,q])=>({n:S.items.find(i=>i.id==id).name,q,s:q}));
 if(!lines.length)return say('Elige al menos un producto');if(lines.some(l=>!Number.isInteger(l.q)))return say('Usa cantidades enteras');
 const over=lines.find(l=>l.q>free(item(co,l.n)));if(over)return say(`Solo quedan ${free(item(co,over.n))} de ${over.n}`);
-sent={id:S.req.length+1,co,from:co,name:g('name'),mail:g('mail'),why:g('why'),date:g('date'),status:'Pendiente',lines};S.req.push(sent);cart={};scrollTo(0,0)}
+sent={id:S.req.length+1,co,from:co,name:g('name'),mail:g('mail'),why:g('why'),date:g('date'),status:'Pendiente',lines,code:'GT-'+Date.now().toString(36).toUpperCase().slice(-6)};S.req.push(sent);cart={};scrollTo(0,0);save();sendReceipt(sent);return}
 save();render()});
 render();
 </script></body></html>
